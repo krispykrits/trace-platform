@@ -45,6 +45,8 @@ spec:
             - secretRef:
                 name: trace-runtime
           env:
+            - name: TRACE_IMAGE_DIGEST
+              value: REPLACE_WITH_IMAGE_DIGEST
             - name: TRACE_POSTGRES_DSN
               valueFrom:
                 secretKeyRef:
@@ -100,6 +102,7 @@ metadata:
   name: trace-worker
 spec:
   replicas: 1
+  minReadySeconds: 10
   selector:
     matchLabels:
       app: trace-worker
@@ -110,6 +113,8 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: trace-worker
+      # Allow the 180-second investigation profile to drain on SIGTERM.
+      terminationGracePeriodSeconds: 210
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -125,6 +130,8 @@ spec:
             - secretRef:
                 name: trace-runtime
           env:
+            - name: TRACE_IMAGE_DIGEST
+              value: REPLACE_WITH_IMAGE_DIGEST
             - name: TRACE_POSTGRES_DSN
               valueFrom:
                 secretKeyRef:
