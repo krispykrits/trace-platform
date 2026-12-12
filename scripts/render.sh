@@ -15,6 +15,7 @@ cp "$root/kubernetes/trace/"*.yaml "$tmp/"
 sed -i "s/REPLACE_WITH_WORKER_IDENTITY_CLIENT_ID/$TRACE_WORKER_CLIENT_ID/; s/REPLACE_WITH_API_IDENTITY_CLIENT_ID/$TRACE_API_CLIENT_ID/" "$tmp/workloads.yaml"
 image_name=${TRACE_IMAGE%@*}
 image_digest=${TRACE_IMAGE#*@}
+sed -i "s/REPLACE_WITH_IMAGE_DIGEST/$image_digest/g" "$tmp/workloads.yaml"
 cat >> "$tmp/kustomization.yaml" <<KUSTOMIZE
 images:
   - name: trace-runtime
