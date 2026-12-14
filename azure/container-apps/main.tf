@@ -129,4 +129,3 @@ resource "azurerm_role_assignment" "join" {
   role_definition_name = "Container Apps Contributor"
   principal_id         = data.azurerm_user_assigned_identity.existing["deployer"].principal_id
 }
-

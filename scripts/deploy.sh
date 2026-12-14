@@ -15,6 +15,7 @@ for name in trace-api trace-worker; do
       $p.configuration.activeRevisionsMode == "Single" and
       $p.template.scale.minReplicas == 0 and $p.template.scale.maxReplicas == 1 and
       ($p.template.containers | length) == 1 and
+      $p.template.containers[0].name == ($name | ltrimstr("trace-")) and
       any($p.template.containers[0].env[]; .name == "TRACE_WAKE_QUEUE_URL" and (.value | endswith("/trace-worker-wake"))) and
       if $name == "trace-api" then
         $p.configuration.ingress as $i |
@@ -24,6 +25,7 @@ for name in trace-api trace-worker; do
         ($i.ipSecurityRestrictions[0].ipAddressRange | endswith("/32"))
       else
         $p.configuration.ingress == null and
+        $p.template.containers[0].command == ["python", "-m", "trace_app.adapters.hosted"] and
         $p.template.terminationGracePeriodSeconds >= 210 and
         any($p.template.scale.rules[]; .custom.type == "azure-queue" and
           .custom.metadata.queueName == "trace-worker-wake" and .custom.identity != null)
