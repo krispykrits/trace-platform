@@ -1,8 +1,37 @@
 mock_provider "azurerm" {
-  mock_data "azurerm_resources" {
+  mock_data "azurerm_user_assigned_identity" {
     defaults = {
-      resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/example" }]
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/example"
+      principal_id = "00000000-0000-0000-0000-000000000002"
     }
+  }
+}
+
+override_data {
+  target = data.azurerm_resources.shared["postgres"]
+  values = {
+    resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.DBforPostgreSQL/flexibleServers/example" }]
+  }
+}
+
+override_data {
+  target = data.azurerm_resources.shared["storage"]
+  values = {
+    resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/example" }]
+  }
+}
+
+override_data {
+  target = data.azurerm_resources.shared["logs"]
+  values = {
+    resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.OperationalInsights/workspaces/example" }]
+  }
+}
+
+override_data {
+  target = data.azurerm_resources.shared["registry"]
+  values = {
+    resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.ContainerRegistry/registries/example" }]
   }
 }
 
