@@ -14,15 +14,16 @@ jobs:
         with:
           terraform_version: 1.17.0
       - run: terraform fmt -check -recursive azure
-      - run: bash -n scripts/aks.sh && bash -n scripts/render.sh
-      - name: Verify workload image and log identity
-        env:
-          TRACE_IMAGE: example.azurecr.io/trace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-          TRACE_WORKER_CLIENT_ID: 00000000-0000-0000-0000-000000000001
-          TRACE_API_CLIENT_ID: 00000000-0000-0000-0000-000000000002
+      - run: bash -n scripts/deploy.sh
+      - name: Validate the existing identity configurations
         run: |
-          set -euo pipefail
-          manifest=$(./scripts/render.sh)
-          [[ $(grep -Fc "image: $TRACE_IMAGE" <<< "$manifest") == 2 ]]
-          [[ $(grep -Fc "value: ${TRACE_IMAGE#*@}" <<< "$manifest") == 2 ]]
-          [[ "$manifest" != *REPLACE_WITH_* ]]
+          for root in azure/worker-identity azure/deployer-identity; do
+            terraform -chdir="$root" init -backend=false -lockfile=readonly
+            terraform -chdir="$root" validate
+          done
+      - name: Validate Container Apps without Azure credentials
+        working-directory: azure/container-apps
+        run: |
+          terraform init -backend=false -lockfile=readonly
+          terraform validate
+          terraform test

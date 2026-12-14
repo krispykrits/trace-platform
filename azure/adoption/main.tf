@@ -17,15 +17,9 @@ provider "azurerm" {
   resource_provider_registrations = "none"
 }
 
-variable "aks_id" { type = string }
 variable "postgres_id" { type = string }
 variable "foundry_id" { type = string }
 variable "log_analytics_id" { type = string }
-
-import {
-  to = azurerm_kubernetes_cluster.trace
-  id = var.aks_id
-}
 
 import {
   to = azurerm_postgresql_flexible_server.trace

@@ -21,6 +21,22 @@ variable "resource_group_name" { type = string }
 variable "location" { type = string }
 variable "aks_resource_id" { type = string }
 
+variable "retire_aks_access" {
+  description = "Remove only the previous AKS bindings after the rollback window closes."
+  type        = bool
+  default     = false
+}
+
+moved {
+  from = azurerm_role_assignment.cluster_user
+  to   = azurerm_role_assignment.cluster_user[0]
+}
+
+moved {
+  from = azurerm_role_assignment.namespace_writer
+  to   = azurerm_role_assignment.namespace_writer[0]
+}
+
 resource "azurerm_user_assigned_identity" "deployer" {
   name                = "id-trace-deployer-dev-wus3"
   resource_group_name = var.resource_group_name
@@ -36,12 +52,14 @@ resource "azurerm_federated_identity_credential" "github" {
 }
 
 resource "azurerm_role_assignment" "cluster_user" {
+  count                = var.retire_aks_access ? 0 : 1
   scope                = var.aks_resource_id
   role_definition_name = "Azure Kubernetes Service Cluster User Role"
   principal_id         = azurerm_user_assigned_identity.deployer.principal_id
 }
 
 resource "azurerm_role_assignment" "namespace_writer" {
+  count                = var.retire_aks_access ? 0 : 1
   scope                = "${var.aks_resource_id}/namespaces/trace"
   role_definition_name = "Azure Kubernetes Service RBAC Writer"
   principal_id         = azurerm_user_assigned_identity.deployer.principal_id
