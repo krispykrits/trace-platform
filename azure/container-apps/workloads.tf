@@ -1,4 +1,5 @@
 locals {
+  enabled   = length(var.postgres_egress_ips) > 0
   ca_bundle = "/etc/ssl/certs/ca-certificates.crt"
   environments = {
     api = {
@@ -26,8 +27,8 @@ resource "azurerm_container_app" "trace" {
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
   depends_on = [
-    azurerm_private_endpoint.postgres,
-    azurerm_private_dns_zone_virtual_network_link.trace,
+    azurerm_postgresql_flexible_server_firewall_rule.apps,
+    azurerm_role_assignment.queue,
     azurerm_role_assignment.pull
   ]
 
@@ -41,12 +42,16 @@ resource "azurerm_container_app" "trace" {
   }
 
   dynamic "ingress" {
-    for_each = each.key == "api" ? [1] : []
+    for_each = local.enabled && each.key == "api" ? [1] : []
     content {
-      # VNet clients reach the private environment load balancer. No public endpoint.
       external_enabled           = true
       allow_insecure_connections = false
       target_port                = 8000
+      ip_security_restriction {
+        name             = "workstation"
+        action           = "Allow"
+        ip_address_range = "${var.workstation_ip}/32"
+      }
       traffic_weight {
         latest_revision = true
         percentage      = 100
@@ -55,16 +60,36 @@ resource "azurerm_container_app" "trace" {
   }
 
   template {
-    min_replicas                     = each.key == "worker" ? 1 : 0
+    min_replicas                     = 0
     max_replicas                     = 1
     termination_grace_period_seconds = each.key == "worker" ? 210 : 30
 
+    cooldown_period_in_seconds  = 60
+    polling_interval_in_seconds = 30
+
+    dynamic "custom_scale_rule" {
+      for_each = local.enabled && each.key == "worker" ? [1] : []
+      content {
+        name             = "investigations"
+        custom_rule_type = "azure-queue"
+        identity_id      = data.azurerm_user_assigned_identity.existing["worker"].id
+        metadata = {
+          accountName = "tracestoragedev"
+          queueName   = azurerm_storage_queue.wake.name
+          queueLength = "1"
+        }
+      }
+    }
+
     container {
-      name    = each.key
-      image   = var.image
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = each.key == "worker" ? ["python", "-m", "trace_app.adapters.hosted"] : null
+      name   = each.key
+      image  = var.image
+      cpu    = each.key == "api" ? 0.25 : 0.5
+      memory = each.key == "api" ? "0.5Gi" : "1Gi"
+      # Discover actual egress before granting database access or accepting work.
+      command = !local.enabled ? ["python", "-c", "import time; time.sleep(3600)"] : (
+        each.key == "worker" ? ["python", "-m", "trace_app.adapters.hosted"] : null
+      )
 
       env {
         name  = "TRACE_IMAGE_DIGEST"
@@ -72,11 +97,12 @@ resource "azurerm_container_app" "trace" {
       }
       dynamic "env" {
         for_each = merge(each.value, {
-          AZURE_CLIENT_ID     = data.azurerm_user_assigned_identity.existing[each.key].client_id
-          SSL_CERT_FILE       = local.ca_bundle
-          TRACE_POSTGRES_AUTH = "entra"
-          TRACE_POSTGRES_DSN  = "host=psql-trace-dev-ccentral.postgres.database.azure.com dbname=trace_dev user=${data.azurerm_user_assigned_identity.existing[each.key].name} sslmode=verify-full sslrootcert=${local.ca_bundle}"
-          TRACE_SOURCE_ID     = var.runtime.TRACE_SOURCE_ID
+          AZURE_CLIENT_ID      = data.azurerm_user_assigned_identity.existing[each.key].client_id
+          SSL_CERT_FILE        = local.ca_bundle
+          TRACE_POSTGRES_AUTH  = "entra"
+          TRACE_POSTGRES_DSN   = "host=psql-trace-dev-ccentral.postgres.database.azure.com dbname=trace_dev user=${data.azurerm_user_assigned_identity.existing[each.key].name} sslmode=verify-full sslrootcert=${local.ca_bundle}"
+          TRACE_WAKE_QUEUE_URL = azurerm_storage_queue.wake.url
+          TRACE_SOURCE_ID      = var.runtime.TRACE_SOURCE_ID
         })
         content {
           name  = env.key
@@ -85,7 +111,7 @@ resource "azurerm_container_app" "trace" {
       }
 
       dynamic "startup_probe" {
-        for_each = each.key == "api" ? [1] : []
+        for_each = local.enabled && each.key == "api" ? [1] : []
         content {
           transport               = "HTTP"
           port                    = 8000
@@ -95,7 +121,7 @@ resource "azurerm_container_app" "trace" {
         }
       }
       dynamic "readiness_probe" {
-        for_each = each.key == "api" ? [1] : []
+        for_each = local.enabled && each.key == "api" ? [1] : []
         content {
           transport = "HTTP"
           port      = 8000
@@ -103,7 +129,7 @@ resource "azurerm_container_app" "trace" {
         }
       }
       dynamic "liveness_probe" {
-        for_each = each.key == "api" ? [1] : []
+        for_each = local.enabled && each.key == "api" ? [1] : []
         content {
           transport        = "HTTP"
           port             = 8000
@@ -112,10 +138,5 @@ resource "azurerm_container_app" "trace" {
         }
       }
     }
-  }
-
-  # The release workflow updates these two values in the same revision after bootstrap.
-  lifecycle {
-    ignore_changes = [template[0].container[0].image, template[0].container[0].env[0].value]
   }
 }

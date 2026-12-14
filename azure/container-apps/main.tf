@@ -63,6 +63,7 @@ resource "azurerm_resource_group" "apps" {
 data "azurerm_resources" "shared" {
   for_each = {
     registry = ["rg-trace-platform-dev-ncus", "traceregistrydev", "Microsoft.ContainerRegistry/registries"]
+    storage  = ["rg-trace-storage-dev-ncus", "tracestoragedev", "Microsoft.Storage/storageAccounts"]
     logs     = ["rg-trace-platform-dev-ncus", "log-trace-dev-wus3", "Microsoft.OperationalInsights/workspaces"]
     postgres = ["rg-trace-psql-dev-ccentral", "psql-trace-dev-ccentral", "Microsoft.DBforPostgreSQL/flexibleServers"]
   }
@@ -78,13 +79,10 @@ data "azurerm_user_assigned_identity" "existing" {
 }
 
 resource "azurerm_container_app_environment" "trace" {
-  name                           = "cae-trace-dev-wus3"
-  resource_group_name            = azurerm_resource_group.apps.name
-  location                       = azurerm_resource_group.apps.location
-  infrastructure_subnet_id       = azurerm_subnet.apps.id
-  internal_load_balancer_enabled = true
-  public_network_access          = "Disabled"
-  logs_destination               = "azure-monitor"
+  name                = "cae-trace-dev-wus3"
+  resource_group_name = azurerm_resource_group.apps.name
+  location            = azurerm_resource_group.apps.location
+  logs_destination    = "azure-monitor"
 
   workload_profile {
     name                  = "Consumption"
@@ -132,10 +130,3 @@ resource "azurerm_role_assignment" "join" {
   principal_id         = data.azurerm_user_assigned_identity.existing["deployer"].principal_id
 }
 
-output "api_host" {
-  value = azurerm_container_app.trace["api"].ingress[0].fqdn
-}
-
-output "private_ip" {
-  value = azurerm_container_app_environment.trace.static_ip_address
-}
