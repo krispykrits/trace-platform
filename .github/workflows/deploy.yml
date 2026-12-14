@@ -34,6 +34,7 @@ jobs:
             printf 'Review source: https://github.com/krispykrits/TRACE/commit/%s\n' "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
           fi
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: candidate
     environment: development
     runs-on: ubuntu-latest
@@ -52,42 +53,8 @@ jobs:
           client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Check AKS power and provisioning status
-        env:
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          AKS_RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}
-          AKS_NAME: ${{ vars.AKS_NAME }}
-        run: ./scripts/aks.sh check
-      - uses: azure/use-kubelogin@v1.2
-        with:
-          kubelogin-version: v0.2.12
-      - uses: azure/aks-set-context@v5
-        with:
-          resource-group: ${{ vars.AKS_RESOURCE_GROUP }}
-          cluster-name: ${{ vars.AKS_NAME }}
-          admin: 'false'
-          use-kubelogin: 'true'
-      - name: Wait for the AKS API hostname to resolve
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-          host=${server#https://}
-          host=${host%%[:/]*}
-          for attempt in {1..6}; do
-            if timeout 5s getent ahosts "$host" >/dev/null; then exit 0; fi
-            if (( attempt < 6 )); then sleep 10; fi
-          done
-          echo '::error::Cannot resolve the AKS API hostname. Check DNS and runner network access. No workloads were applied.'
-          exit 1
-      - name: Verify prerequisites and deploy reviewed digest
+      - name: Deploy and verify the reviewed Container Apps revisions
+        timeout-minutes: 20
         env:
           TRACE_IMAGE: ${{ inputs.image }}
-          TRACE_WORKER_CLIENT_ID: ${{ vars.TRACE_WORKER_CLIENT_ID }}
-          TRACE_API_CLIENT_ID: ${{ vars.TRACE_API_CLIENT_ID }}
-        run: |
-          set -euo pipefail
-          kubectl get secret trace-runtime -n trace >/dev/null
-          ./scripts/render.sh | kubectl apply -f -
-          kubectl rollout status deployment/trace-api -n trace --timeout=5m
-          kubectl rollout status deployment/trace-worker -n trace --timeout=5m
+        run: ./scripts/deploy.sh
