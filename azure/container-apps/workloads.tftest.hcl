@@ -1,6 +1,9 @@
 mock_provider "azapi" {}
 
 mock_provider "azurerm" {
+  mock_data "azurerm_client_config" {
+    defaults = { subscription_id = "00000000-0000-0000-0000-000000000001" }
+  }
   mock_data "azurerm_user_assigned_identity" {
     defaults = {
       id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/example"
@@ -24,9 +27,19 @@ override_data {
 }
 
 override_data {
-  target = data.azurerm_resources.shared["logs"]
+  target = data.azapi_resource.environment
   values = {
-    resources = [{ id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/example/providers/Microsoft.OperationalInsights/workspaces/example" }]
+    id       = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-rdi-dev-ncus/providers/Microsoft.App/managedEnvironments/rdi-dev-f5ea75-worker-env"
+    location = "northcentralus"
+    output = {
+      properties = {
+        provisioningState    = "Succeeded"
+        environmentMode      = "WorkloadProfiles"
+        publicNetworkAccess  = "Enabled"
+        appLogsConfiguration = { destination = "azure-monitor" }
+        workloadProfiles     = [{ name = "Consumption", workloadProfileType = "Consumption" }]
+      }
+    }
   }
 }
 
@@ -57,11 +70,15 @@ run "discovery" {
   command = plan
   assert {
     condition = (
-      azapi_resource.trace.body.properties.environmentMode == "WorkloadProfiles" &&
-      one(azapi_resource.trace.body.properties.workloadProfiles).workloadProfileType == "Consumption" &&
-      azapi_resource.trace.body.properties.appLogsConfiguration.destination == "azure-monitor"
+      data.azapi_resource.environment.name == "rdi-dev-f5ea75-worker-env" &&
+      endswith(data.azapi_resource.environment.parent_id, "/resourceGroups/rg-rdi-dev-ncus") &&
+      azurerm_role_assignment.join.scope == data.azapi_resource.environment.id &&
+      alltrue([for app in azurerm_container_app.trace :
+        app.container_app_environment_id == data.azapi_resource.environment.id &&
+        app.resource_group_name == "rg-trace-apps-dev-wus3" && app.workload_profile_name == "Consumption"
+      ])
     )
-    error_message = "TRACE needs a separate Workload Profiles environment with only Consumption and Azure Monitor."
+    error_message = "Only the two TRACE apps and the scoped deployer grant should reference the shared worker environment."
   }
   assert {
     condition = alltrue([for app in azurerm_container_app.trace :
@@ -104,4 +121,25 @@ run "deny_broad_access" {
     postgres_egress_ips = ["0.0.0.0"]
   }
   expect_failures = [var.workstation_ip, var.postgres_egress_ips]
+}
+
+run "reject_express" {
+  command = plan
+  override_data {
+    target = data.azapi_resource.environment
+    values = {
+      id       = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-rdi-dev-ncus/providers/Microsoft.App/managedEnvironments/rdi-dev-f5ea75-env"
+      location = "northcentralus"
+      output = {
+        properties = {
+          provisioningState    = "Succeeded"
+          environmentMode      = "Express"
+          publicNetworkAccess  = "Enabled"
+          appLogsConfiguration = { destination = "azure-monitor" }
+          workloadProfiles     = []
+        }
+      }
+    }
+  }
+  expect_failures = [data.azapi_resource.environment]
 }
