@@ -23,7 +23,7 @@ resource "azurerm_container_app" "trace" {
   for_each                     = local.environments
   name                         = "trace-${each.key}"
   resource_group_name          = azurerm_resource_group.apps.name
-  container_app_environment_id = azurerm_container_app_environment.trace.id
+  container_app_environment_id = azapi_resource.trace.id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
   depends_on = [

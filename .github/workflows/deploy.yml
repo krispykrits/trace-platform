@@ -43,10 +43,11 @@ jobs:
       - name: Reject an outdated automatic deployment
         if: inputs.source_sha != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          current=$(curl --fail --silent --show-error --retry 3 https://api.github.com/repos/krispykrits/TRACE/commits/main | jq -er .sha)
+          current=$(gh api repos/krispykrits/TRACE/commits/main | jq -er .sha)
           [[ "$SOURCE_SHA" == "$current" ]] || { echo 'A newer TRACE commit exists; refusing to deploy this image.' >&2; exit 1; }
       - uses: azure/login@v2
         with:
