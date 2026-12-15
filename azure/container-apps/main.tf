@@ -1,6 +1,10 @@
 terraform {
   required_version = ">= 1.17.0, < 2.0.0"
   required_providers {
+    azapi = {
+      source  = "Azure/azapi"
+      version = "= 2.13.0"
+    }
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "= 5.12.0"
@@ -15,6 +19,11 @@ terraform {
 provider "azurerm" {
   features {}
   resource_provider_registrations = "none"
+}
+
+provider "azapi" {
+  enable_preflight           = true
+  skip_provider_registration = true
 }
 
 variable "image" {
@@ -78,21 +87,27 @@ data "azurerm_user_assigned_identity" "existing" {
   resource_group_name = "rg-trace-aks-dev-wus3"
 }
 
-resource "azurerm_container_app_environment" "trace" {
-  name                = "cae-trace-dev-wus3"
-  resource_group_name = azurerm_resource_group.apps.name
-  location            = azurerm_resource_group.apps.location
-  logs_destination    = "azure-monitor"
+# AzureRM 5.12 cannot select environmentMode. Express lacks the queue scaler.
+resource "azapi_resource" "trace" {
+  type      = "Microsoft.App/managedEnvironments@2026-07-01"
+  name      = "cae-trace-dev-wus3"
+  parent_id = azurerm_resource_group.apps.id
+  location  = azurerm_resource_group.apps.location
 
-  workload_profile {
-    name                  = "Consumption"
-    workload_profile_type = "Consumption"
+  # This API version is newer than the schema bundled with AzAPI 2.13.
+  schema_validation_enabled = false
+  body = {
+    properties = {
+      environmentMode      = "WorkloadProfiles"
+      appLogsConfiguration = { destination = "azure-monitor" }
+      workloadProfiles     = [{ name = "Consumption", workloadProfileType = "Consumption" }]
+    }
   }
 }
 
 resource "azurerm_monitor_diagnostic_setting" "trace" {
   name                           = "trace-runtime"
-  target_resource_id             = azurerm_container_app_environment.trace.id
+  target_resource_id             = azapi_resource.trace.id
   log_analytics_workspace_id     = data.azurerm_resources.shared["logs"].resources[0].id
   log_analytics_destination_type = "Dedicated"
 
@@ -125,7 +140,7 @@ resource "azurerm_role_assignment" "release" {
 }
 
 resource "azurerm_role_assignment" "join" {
-  scope                = azurerm_container_app_environment.trace.id
+  scope                = azapi_resource.trace.id
   role_definition_name = "Container Apps Contributor"
   principal_id         = data.azurerm_user_assigned_identity.existing["deployer"].principal_id
 }

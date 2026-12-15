@@ -4,6 +4,8 @@ West US 3 uses the Consumption profile with no dedicated nodes, VPN gateway, NAT
 
 ## Plan before cutover
 
+Create a separate TRACE environment. The worker needs Workload Profiles mode for queue scaling. The environment uses only the Consumption profile. Express cannot use the custom queue scaler or Azure Monitor log destination. Check the subscription-wide limit as well as regional quotas. If Azure rejects environment creation, retain the existing state and re-plan only the remaining resources. Never substitute an unrelated environment.
+
 Use Terraform 1.17 with the committed lock file, the intended Azure CLI subscription and a new Blob backend key such as `container-apps-dev.tfstate` in the existing `tfstate` container. Follow the [backend setup](../registry/README.md). Keep all settings, plans and state private. Confirm the existing workspace's retention and ingestion limits before enabling logs.
 
 Supply `image` as a reviewed ACR digest, `workstation_ip` as one public IPv4 address without a prefix, and `runtime` as the nine non-secret values in [main.tf](main.tf). Copy only those fields from the current deployment. Use the Entra API registration for the audience. The platform sets the runtime identity separately. Never supply passwords, tokens, API keys or the whole Kubernetes secret.

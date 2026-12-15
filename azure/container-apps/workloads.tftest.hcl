@@ -1,3 +1,5 @@
+mock_provider "azapi" {}
+
 mock_provider "azurerm" {
   mock_data "azurerm_user_assigned_identity" {
     defaults = {
@@ -53,6 +55,14 @@ variables {
 
 run "discovery" {
   command = plan
+  assert {
+    condition = (
+      azapi_resource.trace.body.properties.environmentMode == "WorkloadProfiles" &&
+      one(azapi_resource.trace.body.properties.workloadProfiles).workloadProfileType == "Consumption" &&
+      azapi_resource.trace.body.properties.appLogsConfiguration.destination == "azure-monitor"
+    )
+    error_message = "TRACE needs a separate Workload Profiles environment with only Consumption and Azure Monitor."
+  }
   assert {
     condition = alltrue([for app in azurerm_container_app.trace :
       length(app.ingress) == 0 && length(app.template[0].custom_scale_rule) == 0 &&
