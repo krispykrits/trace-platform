@@ -16,7 +16,8 @@ for name in trace-api trace-worker; do
       (($p.environmentId // $p.managedEnvironmentId | ascii_downcase) == ($environment | ascii_downcase)) and
       $p.workloadProfileName == "Consumption" and
       $p.configuration.activeRevisionsMode == "Single" and
-      $p.template.scale.minReplicas == 0 and $p.template.scale.maxReplicas == 1 and
+      ($p.template.scale.minReplicas | . == null or . == 0) and
+      $p.template.scale.maxReplicas == 1 and
       ($p.template.containers | length) == 1 and
       $p.template.containers[0].name == ($name | ltrimstr("trace-")) and
       any($p.template.containers[0].env[]; .name == "TRACE_WAKE_QUEUE_URL" and (.value | endswith("/trace-worker-wake"))) and
