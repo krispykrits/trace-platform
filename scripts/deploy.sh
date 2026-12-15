@@ -5,13 +5,16 @@ set -euo pipefail
 [[ "$TRACE_IMAGE" =~ ^traceregistrydev-fvc2cwgtdhd3hned\.azurecr\.io/trace@sha256:[a-f0-9]{64}$ ]] || exit 2
 group=rg-trace-apps-dev-wus3
 digest=${TRACE_IMAGE#*@}
+subscription=$(az account show --query id -o tsv)
+environment="/subscriptions/$subscription/resourceGroups/rg-rdi-dev-ncus/providers/Microsoft.App/managedEnvironments/rdi-dev-f5ea75-worker-env"
 
 # Verify both apps before changing either. Discovery has no ingress or scale rules.
 for name in trace-api trace-worker; do
   az containerapp show -g "$group" -n "$name" -o json |
-    jq -e --arg name "$name" '
+    jq -e --arg name "$name" --arg environment "$environment" '
       .properties as $p |
-      ($p.environmentId // $p.managedEnvironmentId | ascii_downcase | endswith("/cae-trace-dev-wus3")) and
+      (($p.environmentId // $p.managedEnvironmentId | ascii_downcase) == ($environment | ascii_downcase)) and
+      $p.workloadProfileName == "Consumption" and
       $p.configuration.activeRevisionsMode == "Single" and
       $p.template.scale.minReplicas == 0 and $p.template.scale.maxReplicas == 1 and
       ($p.template.containers | length) == 1 and

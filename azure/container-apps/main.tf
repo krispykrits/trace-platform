@@ -22,7 +22,6 @@ provider "azurerm" {
 }
 
 provider "azapi" {
-  enable_preflight           = true
   skip_provider_registration = true
 }
 
@@ -73,7 +72,6 @@ data "azurerm_resources" "shared" {
   for_each = {
     registry = ["rg-trace-platform-dev-ncus", "traceregistrydev", "Microsoft.ContainerRegistry/registries"]
     storage  = ["rg-trace-storage-dev-ncus", "tracestoragedev", "Microsoft.Storage/storageAccounts"]
-    logs     = ["rg-trace-platform-dev-ncus", "log-trace-dev-wus3", "Microsoft.OperationalInsights/workspaces"]
     postgres = ["rg-trace-psql-dev-ccentral", "psql-trace-dev-ccentral", "Microsoft.DBforPostgreSQL/flexibleServers"]
   }
   resource_group_name = each.value[0]
@@ -87,35 +85,33 @@ data "azurerm_user_assigned_identity" "existing" {
   resource_group_name = "rg-trace-aks-dev-wus3"
 }
 
-# AzureRM 5.12 cannot select environmentMode. Express lacks the queue scaler.
-resource "azapi_resource" "trace" {
+# Retail DI owns the environment and its diagnostic setting. TRACE only reads them.
+data "azurerm_client_config" "current" {}
+
+data "azapi_resource" "environment" {
   type      = "Microsoft.App/managedEnvironments@2026-07-01"
-  name      = "cae-trace-dev-wus3"
-  parent_id = azurerm_resource_group.apps.id
-  location  = azurerm_resource_group.apps.location
+  name      = "rdi-dev-f5ea75-worker-env"
+  parent_id = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-rdi-dev-ncus"
+  response_export_values = [
+    "properties.environmentMode", "properties.workloadProfiles", "properties.provisioningState",
+    "properties.publicNetworkAccess", "properties.vnetConfiguration.internal", "properties.appLogsConfiguration.destination"
+  ]
 
-  # This API version is newer than the schema bundled with AzAPI 2.13.
-  schema_validation_enabled = false
-  body = {
-    properties = {
-      environmentMode      = "WorkloadProfiles"
-      appLogsConfiguration = { destination = "azure-monitor" }
-      workloadProfiles     = [{ name = "Consumption", workloadProfileType = "Consumption" }]
+  lifecycle {
+    postcondition {
+      condition = (
+        replace(lower(self.location), " ", "") == "northcentralus" &&
+        self.output.properties.provisioningState == "Succeeded" &&
+        self.output.properties.environmentMode == "WorkloadProfiles" &&
+        self.output.properties.publicNetworkAccess == "Enabled" &&
+        try(self.output.properties.vnetConfiguration.internal, false) != true &&
+        self.output.properties.appLogsConfiguration.destination == "azure-monitor" &&
+        anytrue([for profile in self.output.properties.workloadProfiles :
+          profile.name == "Consumption" && profile.workloadProfileType == "Consumption"
+        ])
+      )
+      error_message = "Check the shared North Central US environment, external access, Azure Monitor and Consumption profile before deploying TRACE."
     }
-  }
-}
-
-resource "azurerm_monitor_diagnostic_setting" "trace" {
-  name                           = "trace-runtime"
-  target_resource_id             = azapi_resource.trace.id
-  log_analytics_workspace_id     = data.azurerm_resources.shared["logs"].resources[0].id
-  log_analytics_destination_type = "Dedicated"
-
-  enabled_log {
-    category = "ContainerAppConsoleLogs"
-  }
-  enabled_log {
-    category = "ContainerAppSystemLogs"
   }
 }
 
@@ -140,7 +136,7 @@ resource "azurerm_role_assignment" "release" {
 }
 
 resource "azurerm_role_assignment" "join" {
-  scope                = azapi_resource.trace.id
+  scope                = data.azapi_resource.environment.id
   role_definition_name = "Container Apps Contributor"
   principal_id         = data.azurerm_user_assigned_identity.existing["deployer"].principal_id
 }
