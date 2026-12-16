@@ -7,11 +7,12 @@ group=rg-trace-apps-dev-wus3
 digest=${TRACE_IMAGE#*@}
 subscription=$(az account show --query id -o tsv)
 environment="/subscriptions/$subscription/resourceGroups/rg-rdi-dev-ncus/providers/Microsoft.App/managedEnvironments/rdi-dev-f5ea75-worker-env"
+worker_identity="/subscriptions/$subscription/resourceGroups/rg-trace-aks-dev-wus3/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-trace-worker-dev-wus3"
 
 # Verify both apps before changing either. Discovery has no ingress or scale rules.
 for name in trace-api trace-worker; do
   az containerapp show -g "$group" -n "$name" -o json |
-    jq -e --arg name "$name" --arg environment "$environment" '
+    jq -e --arg name "$name" --arg environment "$environment" --arg worker_identity "$worker_identity" '
       .properties as $p |
       (($p.environmentId // $p.managedEnvironmentId | ascii_downcase) == ($environment | ascii_downcase)) and
       $p.workloadProfileName == "Consumption" and
@@ -31,8 +32,12 @@ for name in trace-api trace-worker; do
         $p.configuration.ingress == null and
         $p.template.containers[0].command == ["python", "-m", "trace_app.adapters.hosted"] and
         $p.template.terminationGracePeriodSeconds >= 210 and
-        any($p.template.scale.rules[]; .custom.type == "azure-queue" and
-          .custom.metadata.queueName == "trace-worker-wake" and .custom.identity != null)
+        # Azure can return the custom azure-queue scaler as a native azureQueue rule.
+        any($p.template.scale.rules[]?;
+          (.azureQueue // (.custom | select(.type == "azure-queue") | .metadata + {identity})) |
+          .queueName == "trace-worker-wake" and .accountName == "tracestoragedev" and
+          (.queueLength | tostring) == "1" and
+          ((.identity // "") | ascii_downcase) == ($worker_identity | ascii_downcase))
       end' >/dev/null || { echo "Check the active Terraform configuration for $name." >&2; exit 1; }
 done
 
