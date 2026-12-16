@@ -129,8 +129,11 @@ resource "azurerm_role_assignment" "pull" {
 }
 
 resource "azurerm_role_assignment" "release" {
-  for_each             = azurerm_container_app.trace
-  scope                = each.value.id
+  for_each = {
+    api    = azurerm_container_app.api.id
+    worker = azapi_resource.worker.id
+  }
+  scope                = each.value
   role_definition_name = "Container Apps Contributor"
   principal_id         = data.azurerm_user_assigned_identity.existing["deployer"].principal_id
 }

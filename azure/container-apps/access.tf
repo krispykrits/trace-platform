@@ -43,9 +43,12 @@ resource "azurerm_role_assignment" "queue" {
 }
 
 output "postgres_egress_ips" {
-  value = sort(distinct(flatten([for app in azurerm_container_app.trace : tolist(app.outbound_ip_addresses)])))
+  value = sort(distinct(concat(
+    tolist(azurerm_container_app.api.outbound_ip_addresses),
+    tolist(azapi_resource.worker.output.properties.outboundIpAddresses)
+  )))
 }
 
 output "api_host" {
-  value = try(azurerm_container_app.trace["api"].ingress[0].fqdn, null)
+  value = try(azurerm_container_app.api.ingress[0].fqdn, null)
 }
