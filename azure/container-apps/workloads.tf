@@ -17,11 +17,22 @@ locals {
       AZURE_OPENAI_DEPLOYMENT_TYPE = var.runtime.AZURE_OPENAI_DEPLOYMENT_TYPE
     }
   }
+  container_env = {
+    for key, settings in local.environments : key => merge(settings, {
+      AZURE_CLIENT_ID      = data.azurerm_user_assigned_identity.existing[key].client_id
+      SSL_CERT_FILE        = local.ca_bundle
+      TRACE_POSTGRES_AUTH  = "entra"
+      TRACE_POSTGRES_DSN   = "host=psql-trace-dev-ccentral.postgres.database.azure.com dbname=trace_dev user=${data.azurerm_user_assigned_identity.existing[key].name} sslmode=verify-full sslrootcert=${local.ca_bundle}"
+      TRACE_WAKE_QUEUE_URL = azurerm_storage_queue.wake.url
+      TRACE_SOURCE_ID      = var.runtime.TRACE_SOURCE_ID
+    })
+  }
+  image_digest = split("@", var.image)[1]
+  dormant      = ["python", "-c", "import time; time.sleep(3600)"]
 }
 
-resource "azurerm_container_app" "trace" {
-  for_each                     = local.environments
-  name                         = "trace-${each.key}"
+resource "azurerm_container_app" "api" {
+  name                         = "trace-api"
   resource_group_name          = azurerm_resource_group.apps.name
   container_app_environment_id = data.azapi_resource.environment.id
   revision_mode                = "Single"
@@ -34,7 +45,7 @@ resource "azurerm_container_app" "trace" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [data.azurerm_user_assigned_identity.existing[each.key].id, azurerm_user_assigned_identity.pull.id]
+    identity_ids = [data.azurerm_user_assigned_identity.existing["api"].id, azurerm_user_assigned_identity.pull.id]
   }
   registry {
     server   = split("/", var.image)[0]
@@ -42,7 +53,7 @@ resource "azurerm_container_app" "trace" {
   }
 
   dynamic "ingress" {
-    for_each = local.enabled && each.key == "api" ? [1] : []
+    for_each = local.enabled ? [1] : []
     content {
       external_enabled           = true
       allow_insecure_connections = false
@@ -62,48 +73,24 @@ resource "azurerm_container_app" "trace" {
   template {
     min_replicas                     = 0
     max_replicas                     = 1
-    termination_grace_period_seconds = each.key == "worker" ? 210 : 30
+    termination_grace_period_seconds = 30
 
     cooldown_period_in_seconds  = 60
     polling_interval_in_seconds = 30
 
-    dynamic "custom_scale_rule" {
-      for_each = local.enabled && each.key == "worker" ? [1] : []
-      content {
-        name             = "investigations"
-        custom_rule_type = "azure-queue"
-        identity_id      = data.azurerm_user_assigned_identity.existing["worker"].id
-        metadata = {
-          accountName = "tracestoragedev"
-          queueName   = azurerm_storage_queue.wake.name
-          queueLength = "1"
-        }
-      }
-    }
-
     container {
-      name   = each.key
-      image  = var.image
-      cpu    = each.key == "api" ? 0.25 : 0.5
-      memory = each.key == "api" ? "0.5Gi" : "1Gi"
-      # Discover actual egress before granting database access or accepting work.
-      command = !local.enabled ? ["python", "-c", "import time; time.sleep(3600)"] : (
-        each.key == "worker" ? ["python", "-m", "trace_app.adapters.hosted"] : null
-      )
+      name    = "api"
+      image   = var.image
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = local.enabled ? null : local.dormant
 
       env {
         name  = "TRACE_IMAGE_DIGEST"
-        value = split("@", var.image)[1]
+        value = local.image_digest
       }
       dynamic "env" {
-        for_each = merge(each.value, {
-          AZURE_CLIENT_ID      = data.azurerm_user_assigned_identity.existing[each.key].client_id
-          SSL_CERT_FILE        = local.ca_bundle
-          TRACE_POSTGRES_AUTH  = "entra"
-          TRACE_POSTGRES_DSN   = "host=psql-trace-dev-ccentral.postgres.database.azure.com dbname=trace_dev user=${data.azurerm_user_assigned_identity.existing[each.key].name} sslmode=verify-full sslrootcert=${local.ca_bundle}"
-          TRACE_WAKE_QUEUE_URL = azurerm_storage_queue.wake.url
-          TRACE_SOURCE_ID      = var.runtime.TRACE_SOURCE_ID
-        })
+        for_each = local.container_env.api
         content {
           name  = env.key
           value = env.value
@@ -111,7 +98,7 @@ resource "azurerm_container_app" "trace" {
       }
 
       dynamic "startup_probe" {
-        for_each = local.enabled && each.key == "api" ? [1] : []
+        for_each = local.enabled ? [1] : []
         content {
           transport               = "HTTP"
           port                    = 8000
@@ -121,7 +108,7 @@ resource "azurerm_container_app" "trace" {
         }
       }
       dynamic "readiness_probe" {
-        for_each = local.enabled && each.key == "api" ? [1] : []
+        for_each = local.enabled ? [1] : []
         content {
           transport = "HTTP"
           port      = 8000
@@ -129,7 +116,7 @@ resource "azurerm_container_app" "trace" {
         }
       }
       dynamic "liveness_probe" {
-        for_each = local.enabled && each.key == "api" ? [1] : []
+        for_each = local.enabled ? [1] : []
         content {
           transport        = "HTTP"
           port             = 8000

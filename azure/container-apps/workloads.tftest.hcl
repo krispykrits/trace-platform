@@ -73,18 +73,24 @@ run "discovery" {
       data.azapi_resource.environment.name == "rdi-dev-f5ea75-worker-env" &&
       endswith(data.azapi_resource.environment.parent_id, "/resourceGroups/rg-rdi-dev-ncus") &&
       azurerm_role_assignment.join.scope == data.azapi_resource.environment.id &&
-      alltrue([for app in azurerm_container_app.trace :
-        app.container_app_environment_id == data.azapi_resource.environment.id &&
-        app.resource_group_name == "rg-trace-apps-dev-wus3" && app.workload_profile_name == "Consumption"
-      ])
+      azurerm_container_app.api.container_app_environment_id == data.azapi_resource.environment.id &&
+      azurerm_container_app.api.resource_group_name == "rg-trace-apps-dev-wus3" &&
+      azurerm_container_app.api.workload_profile_name == "Consumption" &&
+      azapi_resource.worker.body.properties.environmentId == data.azapi_resource.environment.id &&
+      azapi_resource.worker.body.properties.workloadProfileName == "Consumption"
     )
-    error_message = "Only the two TRACE apps and the scoped deployer grant should reference the shared worker environment."
+    error_message = "Both TRACE apps must use the shared Consumption environment."
   }
   assert {
-    condition = alltrue([for app in azurerm_container_app.trace :
-      length(app.ingress) == 0 && length(app.template[0].custom_scale_rule) == 0 &&
-      app.template[0].min_replicas == 0 && app.template[0].container[0].command[1] == "-c"
-    ])
+    condition = (
+      length(azurerm_container_app.api.ingress) == 0 &&
+      azurerm_container_app.api.template[0].container[0].command[1] == "-c" &&
+      azurerm_container_app.api.template[0].min_replicas == 0 &&
+      azapi_resource.worker.body.properties.configuration.ingress == null &&
+      azapi_resource.worker.body.properties.template.containers[0].command[1] == "-c" &&
+      coalesce(azapi_resource.worker.body.properties.template.scale.minReplicas, 0) == 0 &&
+      length(azapi_resource.worker.body.properties.template.scale.rules) == 0
+    )
     error_message = "Discovery must leave both workloads dormant."
   }
 }
@@ -95,22 +101,34 @@ run "activation" {
     postgres_egress_ips = ["192.0.2.3"]
   }
   assert {
-    condition = alltrue([for app in azurerm_container_app.trace :
-      app.template[0].min_replicas == 0 && app.template[0].max_replicas == 1 &&
-      app.template[0].container[0].image == var.image
-    ])
+    condition = (
+      azurerm_container_app.api.template[0].min_replicas == 0 &&
+      azurerm_container_app.api.template[0].max_replicas == 1 &&
+      azurerm_container_app.api.template[0].container[0].image == var.image &&
+      coalesce(azapi_resource.worker.body.properties.template.scale.minReplicas, 0) == 0 &&
+      azapi_resource.worker.body.properties.template.scale.maxReplicas == 1 &&
+      azapi_resource.worker.body.properties.template.containers[0].image == var.image
+    )
     error_message = "Both workloads must scale to zero and share a digest."
   }
   assert {
     condition = (
-      one(azurerm_container_app.trace["api"].ingress[0].ip_security_restriction).ip_address_range == "192.0.2.2/32" &&
-      one(azurerm_container_app.trace["api"].ingress[0].ip_security_restriction).action == "Allow" &&
-      !azurerm_container_app.trace["api"].ingress[0].allow_insecure_connections &&
-      length(azurerm_container_app.trace["worker"].ingress) == 0 &&
-      one(azurerm_container_app.trace["worker"].template[0].custom_scale_rule).custom_rule_type == "azure-queue" &&
-      azurerm_container_app.trace["worker"].template[0].termination_grace_period_seconds == 210
+      one(azurerm_container_app.api.ingress[0].ip_security_restriction).ip_address_range == "192.0.2.2/32" &&
+      one(azurerm_container_app.api.ingress[0].ip_security_restriction).action == "Allow" &&
+      !azurerm_container_app.api.ingress[0].allow_insecure_connections &&
+      azapi_resource.worker.body.properties.configuration.ingress == null &&
+      azapi_resource.worker.body.properties.template.terminationGracePeriodSeconds == 210
     )
-    error_message = "Restrict HTTPS to the workstation and keep the worker queue-driven."
+    error_message = "Restrict HTTPS to the workstation and keep the worker private."
+  }
+  assert {
+    condition = one(azapi_resource.worker.body.properties.template.scale.rules).azureQueue == {
+      accountName = "tracestoragedev"
+      queueName   = "trace-worker-wake"
+      queueLength = 1
+      identity    = data.azurerm_user_assigned_identity.existing["worker"].id
+    }
+    error_message = "Use the native queue rule with the worker identity and a one-message threshold."
   }
 }
 
