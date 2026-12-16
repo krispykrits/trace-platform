@@ -20,5 +20,5 @@ variable "adopt_existing_worker" {
 import {
   for_each = var.adopt_existing_worker ? toset(["trace-worker"]) : toset([])
   to       = azapi_resource.worker
-  id       = "${azurerm_resource_group.apps.id}/providers/Microsoft.App/containerApps/${each.key}?api-version=2026-07-01"
+  id       = "${azurerm_resource_group.apps.id}/providers/Microsoft.App/containerApps/${each.key}?api-version=2026-01-01"
 }

@@ -88,7 +88,7 @@ run "discovery" {
       azurerm_container_app.api.template[0].min_replicas == 0 &&
       azapi_resource.worker.body.properties.configuration.ingress == null &&
       azapi_resource.worker.body.properties.template.containers[0].command[1] == "-c" &&
-      azapi_resource.worker.body.properties.template.scale.minReplicas == 0 &&
+      coalesce(azapi_resource.worker.body.properties.template.scale.minReplicas, 0) == 0 &&
       length(azapi_resource.worker.body.properties.template.scale.rules) == 0
     )
     error_message = "Discovery must leave both workloads dormant."
@@ -105,7 +105,7 @@ run "activation" {
       azurerm_container_app.api.template[0].min_replicas == 0 &&
       azurerm_container_app.api.template[0].max_replicas == 1 &&
       azurerm_container_app.api.template[0].container[0].image == var.image &&
-      azapi_resource.worker.body.properties.template.scale.minReplicas == 0 &&
+      coalesce(azapi_resource.worker.body.properties.template.scale.minReplicas, 0) == 0 &&
       azapi_resource.worker.body.properties.template.scale.maxReplicas == 1 &&
       azapi_resource.worker.body.properties.template.containers[0].image == var.image
     )

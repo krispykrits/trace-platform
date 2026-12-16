@@ -1,6 +1,6 @@
 # Azure returns a native queue rule. AzureRM cannot represent its managed identity.
 resource "azapi_resource" "worker" {
-  type      = "Microsoft.App/containerApps@2026-07-01"
+  type      = "Microsoft.App/containerApps@2026-01-01"
   name      = "trace-worker"
   parent_id = azurerm_resource_group.apps.id
   location  = data.azapi_resource.environment.location
@@ -30,7 +30,8 @@ resource "azapi_resource" "worker" {
       template = {
         terminationGracePeriodSeconds = 210
         scale = {
-          minReplicas     = 0
+          # Azure returns null for the default minimum of zero.
+          minReplicas     = null
           maxReplicas     = 1
           cooldownPeriod  = 60
           pollingInterval = 30
@@ -57,6 +58,4 @@ resource "azapi_resource" "worker" {
       }
     }
   }
-
-  response_export_values = ["properties.outboundIpAddresses"]
 }
